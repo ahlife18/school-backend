@@ -19,6 +19,19 @@ admin.initializeApp({
 
 const db = admin.firestore();
 const app = express();
+// --- BULLETPROOF CORS CONFIG (handles OPTIONS) ---
+const cors = require('cors');
+const corsOptions = {
+  origin: '*', // Allow all origins for testing
+  methods: ['GET', 'POST', 'DELETE', 'PUT', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With']
+};
+
+// Apply CORS middleware BEFORE any routes
+app.use(cors(corsOptions));
+
+// Explicitly handle OPTIONS preflight requests for all routes
+app.options('*', cors(corsOptions));
 app.use(cors());
 app.use(express.json());
 
