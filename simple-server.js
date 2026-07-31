@@ -2,17 +2,13 @@ const express = require('express');
 const admin = require('firebase-admin');
 const cors = require('cors');
 
-// --- LOAD SERVICE ACCOUNT (WORKS LOCALLY AND ON RENDER) ---
 let serviceAccount;
 if (process.env.FIREBASE_SERVICE_ACCOUNT) {
-  // Running on Render (environment variable set)
   serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
 } else {
-  // Running locally (read from file)
   serviceAccount = require('./serviceAccountKey.json');
 }
 
-// Initialize Firebase Admin
 admin.initializeApp({
   credential: admin.credential.cert(serviceAccount)
 });
@@ -20,29 +16,31 @@ admin.initializeApp({
 const db = admin.firestore();
 const app = express();
 
-// --- BULLETPROOF CORS CONFIG (handles OPTIONS) ---
 const corsOptions = {
-  origin: '*', // Allow all origins for testing
+  origin: '*',
   methods: ['GET', 'POST', 'DELETE', 'PUT', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With']
 };
 app.use(cors(corsOptions));
-app.options('*', cors(corsOptions));
-
-// Body parsing middleware (must come after CORS)
 app.use(express.json());
 
-// -------------------- SUBSCRIPTION / TRIAL MIDDLEWARE --------------------
+// -------------------- SUBSCRIPTION MIDDLEWARE (with schoolId) --------------------
 const checkSubscription = async (req, res, next) => {
+  const schoolId = req.body.schoolId || req.query.schoolId;
+  if (!schoolId) {
+    return res.status(400).json({ error: 'School ID is required' });
+  }
+
   try {
-    const schoolRef = db.collection('schools').doc('default');
+    const schoolRef = db.collection('schools').doc(schoolId);
     const schoolDoc = await schoolRef.get();
 
     if (!schoolDoc.exists) {
       await schoolRef.set({
         trialStartDate: new Date().toISOString(),
         isSubscribed: false,
-        subscriptionEndDate: null
+        subscriptionEndDate: null,
+        schoolId: schoolId
       });
       return next();
     }
@@ -50,7 +48,7 @@ const checkSubscription = async (req, res, next) => {
     const data = schoolDoc.data();
     const trialStart = new Date(data.trialStartDate);
     const trialEnd = new Date(trialStart);
-    trialEnd.setDate(trialEnd.getDate() + 30); 
+    trialEnd.setDate(trialEnd.getDate() + 30);
 
     const now = new Date();
     if (!data.isSubscribed && now > trialEnd) {
@@ -61,7 +59,7 @@ const checkSubscription = async (req, res, next) => {
     next();
   } catch (error) {
     console.error('Subscription check error:', error);
-    res.status(500).json({ error: 'Internal server error checking subscription' });
+    res.status(500).json({ error: 'Internal server error' });
   }
 };
 
@@ -76,8 +74,13 @@ app.get('/api/test', (req, res) => {
 
 // -------------------- SUBSCRIPTION STATUS --------------------
 app.get('/api/subscription/status', async (req, res) => {
+  const { schoolId } = req.query;
+  if (!schoolId) {
+    return res.status(400).json({ error: 'School ID is required' });
+  }
+
   try {
-    const schoolRef = db.collection('schools').doc('default');
+    const schoolRef = db.collection('schools').doc(schoolId);
     const schoolDoc = await schoolRef.get();
 
     if (!schoolDoc.exists) {
@@ -109,8 +112,13 @@ app.get('/api/subscription/status', async (req, res) => {
 
 // -------------------- ACTIVATE SUBSCRIPTION --------------------
 app.post('/api/subscription/activate', async (req, res) => {
+  const { schoolId } = req.body;
+  if (!schoolId) {
+    return res.status(400).json({ error: 'School ID is required' });
+  }
+
   try {
-    const schoolRef = db.collection('schools').doc('default');
+    const schoolRef = db.collection('schools').doc(schoolId);
     const oneYearFromNow = new Date();
     oneYearFromNow.setFullYear(oneYearFromNow.getFullYear() + 1);
 
@@ -126,8 +134,15 @@ app.post('/api/subscription/activate', async (req, res) => {
 
 // -------------------- STUDENTS --------------------
 app.get('/api/students', async (req, res) => {
+  const { schoolId } = req.query;
+  if (!schoolId) {
+    return res.status(400).json({ error: 'School ID is required' });
+  }
+
   try {
-    const snapshot = await db.collection('students').get();
+    const snapshot = await db.collection('students')
+      .where('schoolId', '==', schoolId)
+      .get();
     const students = [];
     snapshot.forEach(doc => students.push({ id: doc.id, ...doc.data() }));
     res.json(students);
@@ -137,16 +152,17 @@ app.get('/api/students', async (req, res) => {
 });
 
 app.post('/api/students', checkSubscription, async (req, res) => {
+  const { name, class: className, rollNo, schoolId } = req.body;
+  if (!name || !className || !rollNo || !schoolId) {
+    return res.status(400).json({ error: 'All fields including schoolId are required' });
+  }
+  
   try {
-    const { name, class: className, rollNo } = req.body;
-    if (!name || !className || !rollNo) {
-      return res.status(400).json({ error: 'All fields required' });
-    }
-    
     const newStudent = { 
       name, 
       class: className, 
       rollNo, 
+      schoolId,
       attendance: {}, 
       createdAt: new Date().toISOString() 
     };
@@ -158,7 +174,19 @@ app.post('/api/students', checkSubscription, async (req, res) => {
 });
 
 app.delete('/api/students/:id', checkSubscription, async (req, res) => {
+  const { schoolId } = req.body; // schoolId must be sent in body
+  if (!schoolId) {
+    return res.status(400).json({ error: 'School ID is required' });
+  }
+
   try {
+    const doc = await db.collection('students').doc(req.params.id).get();
+    if (!doc.exists) {
+      return res.status(404).json({ error: 'Student not found' });
+    }
+    if (doc.data().schoolId !== schoolId) {
+      return res.status(403).json({ error: 'Unauthorized' });
+    }
     await db.collection('students').doc(req.params.id).delete();
     res.json({ message: 'Student deleted' });
   } catch (error) { 
@@ -167,9 +195,15 @@ app.delete('/api/students/:id', checkSubscription, async (req, res) => {
 });
 
 app.get('/api/student-by-roll/:rollNo', async (req, res) => {
+  const { schoolId } = req.query;
+  if (!schoolId) {
+    return res.status(400).json({ error: 'School ID is required' });
+  }
+
   try {
     const snapshot = await db.collection('students')
       .where('rollNo', '==', parseInt(req.params.rollNo))
+      .where('schoolId', '==', schoolId)
       .get();
     if (snapshot.empty) {
       return res.status(404).json({ error: 'Student not found' });
@@ -184,12 +218,21 @@ app.get('/api/student-by-roll/:rollNo', async (req, res) => {
 
 // -------------------- ATTENDANCE --------------------
 app.post('/api/attendance', checkSubscription, async (req, res) => {
+  const { studentId, date, status, schoolId } = req.body;
+  if (!studentId || !date || !status || !schoolId) {
+    return res.status(400).json({ error: 'Missing fields' });
+  }
+
   try {
-    const { studentId, date, status } = req.body;
-    if (!studentId || !date || !status) {
-      return res.status(400).json({ error: 'Missing fields' });
+    const studentRef = db.collection('students').doc(studentId);
+    const studentDoc = await studentRef.get();
+    if (!studentDoc.exists) {
+      return res.status(404).json({ error: 'Student not found' });
     }
-    await db.collection('students').doc(studentId).update({ 
+    if (studentDoc.data().schoolId !== schoolId) {
+      return res.status(403).json({ error: 'Unauthorized' });
+    }
+    await studentRef.update({ 
       [`attendance.${date}`]: status 
     });
     res.json({ message: 'Attendance marked' });
@@ -199,10 +242,18 @@ app.post('/api/attendance', checkSubscription, async (req, res) => {
 });
 
 app.get('/api/attendance/:studentId', async (req, res) => {
+  const { schoolId } = req.query;
+  if (!schoolId) {
+    return res.status(400).json({ error: 'School ID is required' });
+  }
+
   try {
     const doc = await db.collection('students').doc(req.params.studentId).get();
     if (!doc.exists) {
       return res.status(404).json({ error: 'Student not found' });
+    }
+    if (doc.data().schoolId !== schoolId) {
+      return res.status(403).json({ error: 'Unauthorized' });
     }
     res.json(doc.data().attendance || {});
   } catch (error) { 
@@ -212,16 +263,19 @@ app.get('/api/attendance/:studentId', async (req, res) => {
 
 // -------------------- RESULTS --------------------
 app.post('/api/results', checkSubscription, async (req, res) => {
-  try {
-    const { studentId, subject, term, score } = req.body;
-    if (!studentId || !subject || !term || score === undefined) {
-      return res.status(400).json({ error: 'Missing fields' });
-    }
+  const { studentId, subject, term, score, schoolId } = req.body;
+  if (!studentId || !subject || !term || score === undefined || !schoolId) {
+    return res.status(400).json({ error: 'Missing fields' });
+  }
 
+  try {
     const studentRef = db.collection('students').doc(studentId);
     const studentDoc = await studentRef.get();
     if (!studentDoc.exists) {
       return res.status(404).json({ error: 'Student not found' });
+    }
+    if (studentDoc.data().schoolId !== schoolId) {
+      return res.status(403).json({ error: 'Unauthorized' });
     }
 
     await db.collection('results').add({
@@ -230,6 +284,7 @@ app.post('/api/results', checkSubscription, async (req, res) => {
       subject,
       term,
       score: Number(score),
+      schoolId, // <-- Add schoolId to results too
       uploadedAt: new Date().toISOString()
     });
     res.status(201).json({ message: 'Result uploaded' });
@@ -239,9 +294,15 @@ app.post('/api/results', checkSubscription, async (req, res) => {
 });
 
 app.get('/api/results/roll/:rollNo', async (req, res) => {
+  const { schoolId } = req.query;
+  if (!schoolId) {
+    return res.status(400).json({ error: 'School ID is required' });
+  }
+
   try {
     const snapshot = await db.collection('results')
       .where('rollNo', '==', parseInt(req.params.rollNo))
+      .where('schoolId', '==', schoolId)
       .orderBy('term', 'desc')
       .get();
     const results = [];
@@ -255,5 +316,5 @@ app.get('/api/results/roll/:rollNo', async (req, res) => {
 // -------------------- START SERVER --------------------
 const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {
-  console.log('✅ Firebase API running on port ' + PORT);
+  console.log('✅ Multi‑school Firebase API running on port ' + PORT);
 });
