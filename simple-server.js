@@ -19,20 +19,17 @@ admin.initializeApp({
 
 const db = admin.firestore();
 const app = express();
+
 // --- BULLETPROOF CORS CONFIG (handles OPTIONS) ---
-const cors = require('cors');
 const corsOptions = {
   origin: '*', // Allow all origins for testing
   methods: ['GET', 'POST', 'DELETE', 'PUT', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With']
 };
-
-// Apply CORS middleware BEFORE any routes
 app.use(cors(corsOptions));
-
-// Explicitly handle OPTIONS preflight requests for all routes
 app.options('*', cors(corsOptions));
-app.use(cors());
+
+// Body parsing middleware (must come after CORS)
 app.use(express.json());
 
 // -------------------- SUBSCRIPTION / TRIAL MIDDLEWARE --------------------
@@ -134,70 +131,111 @@ app.get('/api/students', async (req, res) => {
     const students = [];
     snapshot.forEach(doc => students.push({ id: doc.id, ...doc.data() }));
     res.json(students);
-  } catch (error) { res.status(500).json({ error: error.message }); }
+  } catch (error) { 
+    res.status(500).json({ error: error.message }); 
+  }
 });
 
 app.post('/api/students', checkSubscription, async (req, res) => {
   try {
     const { name, class: className, rollNo } = req.body;
-    if (!name || !className || !rollNo) return res.status(400).json({ error: 'All fields required' });
+    if (!name || !className || !rollNo) {
+      return res.status(400).json({ error: 'All fields required' });
+    }
     
-    const newStudent = { name, class: className, rollNo, attendance: {}, createdAt: new Date().toISOString() };
+    const newStudent = { 
+      name, 
+      class: className, 
+      rollNo, 
+      attendance: {}, 
+      createdAt: new Date().toISOString() 
+    };
     const docRef = await db.collection('students').add(newStudent);
     res.status(201).json({ message: 'Student added', id: docRef.id });
-  } catch (error) { res.status(500).json({ error: error.message }); }
+  } catch (error) { 
+    res.status(500).json({ error: error.message }); 
+  }
 });
 
 app.delete('/api/students/:id', checkSubscription, async (req, res) => {
   try {
     await db.collection('students').doc(req.params.id).delete();
     res.json({ message: 'Student deleted' });
-  } catch (error) { res.status(500).json({ error: error.message }); }
+  } catch (error) { 
+    res.status(500).json({ error: error.message }); 
+  }
 });
 
 app.get('/api/student-by-roll/:rollNo', async (req, res) => {
   try {
-    const snapshot = await db.collection('students').where('rollNo', '==', parseInt(req.params.rollNo)).get();
-    if (snapshot.empty) return res.status(404).json({ error: 'Student not found' });
+    const snapshot = await db.collection('students')
+      .where('rollNo', '==', parseInt(req.params.rollNo))
+      .get();
+    if (snapshot.empty) {
+      return res.status(404).json({ error: 'Student not found' });
+    }
     let data = null;
     snapshot.forEach(doc => data = { id: doc.id, ...doc.data() });
     res.json(data);
-  } catch (error) { res.status(500).json({ error: error.message }); }
+  } catch (error) { 
+    res.status(500).json({ error: error.message }); 
+  }
 });
 
 // -------------------- ATTENDANCE --------------------
 app.post('/api/attendance', checkSubscription, async (req, res) => {
   try {
     const { studentId, date, status } = req.body;
-    if (!studentId || !date || !status) return res.status(400).json({ error: 'Missing fields' });
-    await db.collection('students').doc(studentId).update({ [`attendance.${date}`]: status });
+    if (!studentId || !date || !status) {
+      return res.status(400).json({ error: 'Missing fields' });
+    }
+    await db.collection('students').doc(studentId).update({ 
+      [`attendance.${date}`]: status 
+    });
     res.json({ message: 'Attendance marked' });
-  } catch (error) { res.status(500).json({ error: error.message }); }
+  } catch (error) { 
+    res.status(500).json({ error: error.message }); 
+  }
 });
 
 app.get('/api/attendance/:studentId', async (req, res) => {
   try {
     const doc = await db.collection('students').doc(req.params.studentId).get();
-    if (!doc.exists) return res.status(404).json({ error: 'Student not found' });
+    if (!doc.exists) {
+      return res.status(404).json({ error: 'Student not found' });
+    }
     res.json(doc.data().attendance || {});
-  } catch (error) { res.status(500).json({ error: error.message }); }
+  } catch (error) { 
+    res.status(500).json({ error: error.message }); 
+  }
 });
 
 // -------------------- RESULTS --------------------
 app.post('/api/results', checkSubscription, async (req, res) => {
   try {
     const { studentId, subject, term, score } = req.body;
-    if (!studentId || !subject || !term || score === undefined) return res.status(400).json({ error: 'Missing fields' });
+    if (!studentId || !subject || !term || score === undefined) {
+      return res.status(400).json({ error: 'Missing fields' });
+    }
 
     const studentRef = db.collection('students').doc(studentId);
     const studentDoc = await studentRef.get();
-    if (!studentDoc.exists) return res.status(404).json({ error: 'Student not found' });
+    if (!studentDoc.exists) {
+      return res.status(404).json({ error: 'Student not found' });
+    }
 
     await db.collection('results').add({
-      studentId, rollNo: studentDoc.data().rollNo, subject, term, score: Number(score), uploadedAt: new Date().toISOString()
+      studentId,
+      rollNo: studentDoc.data().rollNo,
+      subject,
+      term,
+      score: Number(score),
+      uploadedAt: new Date().toISOString()
     });
     res.status(201).json({ message: 'Result uploaded' });
-  } catch (error) { res.status(500).json({ error: error.message }); }
+  } catch (error) { 
+    res.status(500).json({ error: error.message }); 
+  }
 });
 
 app.get('/api/results/roll/:rollNo', async (req, res) => {
@@ -209,7 +247,9 @@ app.get('/api/results/roll/:rollNo', async (req, res) => {
     const results = [];
     snapshot.forEach(doc => results.push({ id: doc.id, ...doc.data() }));
     res.json(results);
-  } catch (error) { res.status(500).json({ error: error.message }); }
+  } catch (error) { 
+    res.status(500).json({ error: error.message }); 
+  }
 });
 
 // -------------------- START SERVER --------------------
