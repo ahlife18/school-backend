@@ -2,6 +2,7 @@ const express = require('express');
 const admin = require('firebase-admin');
 const cors = require('cors');
 
+// --- LOAD SERVICE ACCOUNT (WORKS LOCALLY AND ON RENDER) ---
 let serviceAccount;
 if (process.env.FIREBASE_SERVICE_ACCOUNT) {
   serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
@@ -16,15 +17,17 @@ admin.initializeApp({
 const db = admin.firestore();
 const app = express();
 
+// --- CORS CONFIG (handles OPTIONS automatically) ---
 const corsOptions = {
   origin: '*',
   methods: ['GET', 'POST', 'DELETE', 'PUT', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With']
 };
 app.use(cors(corsOptions));
+
 app.use(express.json());
 
-// -------------------- SUBSCRIPTION MIDDLEWARE (with schoolId) --------------------
+// -------------------- SUBSCRIPTION / TRIAL MIDDLEWARE --------------------
 const checkSubscription = async (req, res, next) => {
   const schoolId = req.body.schoolId || req.query.schoolId;
   if (!schoolId) {
@@ -51,7 +54,11 @@ const checkSubscription = async (req, res, next) => {
     trialEnd.setDate(trialEnd.getDate() + 30);
 
     const now = new Date();
-    if (!data.isSubscribed && now > trialEnd) {
+
+    // ✅ FIX: Accept both spellings (isSubscribed OR isSubScribed)
+    const isSubscribed = data.isSubscribed || data.isSubScribed;
+
+    if (!isSubscribed && now > trialEnd) {
       return res.status(403).json({ 
         error: 'Trial expired. Please subscribe to continue managing your school data.' 
       });
@@ -59,7 +66,7 @@ const checkSubscription = async (req, res, next) => {
     next();
   } catch (error) {
     console.error('Subscription check error:', error);
-    res.status(500).json({ error: 'Internal server error' });
+    res.status(500).json({ error: 'Internal server error checking subscription' });
   }
 };
 
@@ -97,10 +104,11 @@ app.get('/api/subscription/status', async (req, res) => {
     trialEnd.setDate(trialEnd.getDate() + 30);
 
     const now = new Date();
-    const trialExpired = !data.isSubscribed && now > trialEnd;
+    const isSubscribed = data.isSubscribed || data.isSubScribed;
+    const trialExpired = !isSubscribed && now > trialEnd;
 
     res.json({
-      isSubscribed: data.isSubscribed,
+      isSubscribed: isSubscribed,
       trialStartDate: data.trialStartDate,
       trialEndDate: trialEnd.toISOString(),
       trialExpired: trialExpired
@@ -174,7 +182,7 @@ app.post('/api/students', checkSubscription, async (req, res) => {
 });
 
 app.delete('/api/students/:id', checkSubscription, async (req, res) => {
-  const { schoolId } = req.body; // schoolId must be sent in body
+  const { schoolId } = req.body;
   if (!schoolId) {
     return res.status(400).json({ error: 'School ID is required' });
   }
@@ -284,7 +292,7 @@ app.post('/api/results', checkSubscription, async (req, res) => {
       subject,
       term,
       score: Number(score),
-      schoolId, // <-- Add schoolId to results too
+      schoolId,
       uploadedAt: new Date().toISOString()
     });
     res.status(201).json({ message: 'Result uploaded' });
