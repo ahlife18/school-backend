@@ -3,4 +3,4 @@ services:
     name: school-api
     env: node
     buildCommand: npm install
-    startCommand: node simple-server.js
+    startCommand: node server.js

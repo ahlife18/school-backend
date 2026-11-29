@@ -2,14 +2,10 @@ const express = require('express');
 const admin = require('firebase-admin');
 const cors = require('cors');
 
-// --- LOAD SERVICE ACCOUNT (WORKS LOCALLY AND ON RENDER) ---
-let serviceAccount;
-if (process.env.FIREBASE_SERVICE_ACCOUNT) {
-  serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
-} else {
-  serviceAccount = require('./serviceAccountKey.json');
-}
+// 1. Load your service account key from the local file
+const serviceAccount = require('./serviceAccountKey.json');
 
+// 2. Initialize Firebase Admin with the NEW project
 admin.initializeApp({
   credential: admin.credential.cert(serviceAccount)
 });
@@ -17,7 +13,7 @@ admin.initializeApp({
 const db = admin.firestore();
 const app = express();
 
-// --- CORS CONFIG (handles OPTIONS automatically) ---
+// 3. CORS config
 const corsOptions = {
   origin: '*',
   methods: ['GET', 'POST', 'DELETE', 'PUT', 'OPTIONS'],
@@ -25,6 +21,7 @@ const corsOptions = {
 };
 app.use(cors(corsOptions));
 
+// 4. Body parser
 app.use(express.json());
 
 // -------------------- SUBSCRIPTION / TRIAL MIDDLEWARE --------------------
@@ -54,8 +51,6 @@ const checkSubscription = async (req, res, next) => {
     trialEnd.setDate(trialEnd.getDate() + 30);
 
     const now = new Date();
-
-    // ✅ FIX: Accept both spellings (isSubscribed OR isSubScribed)
     const isSubscribed = data.isSubscribed || data.isSubScribed;
 
     if (!isSubscribed && now > trialEnd) {
@@ -324,5 +319,7 @@ app.get('/api/results/roll/:rollNo', async (req, res) => {
 // -------------------- START SERVER --------------------
 const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {
-  console.log('✅ Multi‑school Firebase API running on port ' + PORT);
+  console.log('✅ NEW Firebase API running on port ' + PORT);
+  console.log('📍 Project: school-system-live-b2889');
+  console.log('📍 GET: http://localhost:' + PORT + '/api/students');
 });
