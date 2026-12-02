@@ -71,6 +71,10 @@ app.get('/api/test', (req, res) => res.json({ status: 'ok', message: 'API is rea
 // =========================================================
 app.post('/api/schools', async (req, res) => {
   const { name, adminEmail } = req.body;
+  
+  // Log exactly what the backend is receiving
+  console.log("Received Data:", { name, adminEmail });
+
   if (!name || !adminEmail) {
     return res.status(400).json({ error: 'name and adminEmail are required' });
   }
@@ -81,7 +85,11 @@ app.post('/api/schools', async (req, res) => {
     .select()
     .single();
 
-  if (error) return res.status(500).json({ error: error.message });
+  if (error) {
+    console.error("SUPABASE ERROR:", error); // This will print the real error in Render Logs!
+    return res.status(500).json({ error: error.message });
+  }
+  
   res.json(data.id);
 });
 
@@ -266,7 +274,7 @@ app.post('/api/attendance', checkSubscription, async (req, res) => {
   if (!studentId || !date || !status || !schoolId) {
     return res.status(400).json({ error: 'Missing fields' });
   }
-
+ 
   const { data: stu, error: fe } = await supabase
     .from('students')
     .select('attendance, school_id')
