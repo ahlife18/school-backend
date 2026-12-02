@@ -72,25 +72,34 @@ app.get('/api/test', (req, res) => res.json({ status: 'ok', message: 'API is rea
 app.post('/api/schools', async (req, res) => {
   const { name, adminEmail } = req.body;
   
-  // Log exactly what the backend is receiving
-  console.log("Received Data:", { name, adminEmail });
+  // 1. Log what the backend receives (check your Render logs for this)
+  console.log("👉 Received registration request:", { name, adminEmail });
 
   if (!name || !adminEmail) {
     return res.status(400).json({ error: 'name and adminEmail are required' });
   }
 
-  const { data, error } = await supabase
-    .from('schools')
-    .insert([{ name, admin_email: adminEmail }])
-    .select()
-    .single();
+  try {
+    // 2. Try to insert into Supabase
+    const { data, error } = await supabase
+      .from('schools')
+      .insert([{ name: name, admin_email: adminEmail }])
+      .select()
+      .single();
 
-  if (error) {
-    console.error("SUPABASE ERROR:", error); // This will print the real error in Render Logs!
-    return res.status(500).json({ error: error.message });
+    // 3. If Supabase rejects it, throw the error to the catch block
+    if (error) {
+      throw error;
+    }
+
+    res.json(data.id);
+  } catch (error) {
+    // 4. Log the REAL error to Render so you can see it
+    console.error("❌ SUPABASE ERROR:", error.message);
+    
+    // 5. Send a readable error back to the frontend
+    res.status(500).json({ error: error.message });
   }
-  
-  res.json(data.id);
 });
 
 // =========================================================
